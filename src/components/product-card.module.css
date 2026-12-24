@@ -1,0 +1,58 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+}
+
+.name {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.shop {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.price {
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.link {
+  margin-top: 8px;
+  padding: 12px;
+  color: #fff;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  background: var(--accent);
+  border-radius: 8px;
+}
+
+.link:hover {
+  background: var(--accent-hover);
+}

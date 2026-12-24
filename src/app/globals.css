@@ -1,0 +1,28 @@
+:root {
+  --background: #f6f6f4;
+  --surface: #fff;
+  --border: #e2e2de;
+  --text: #1d1d1b;
+  --muted: #62625c;
+  --accent: #b93815;
+  --accent-hover: #962b0e;
+  --notice: #fff3cd;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  background: var(--background);
+}
+
+:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
