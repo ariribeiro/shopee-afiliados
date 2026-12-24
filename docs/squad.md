@@ -43,10 +43,11 @@ Também é preciso:
 - Só ações da conta de Ari, em issues abertas por Ari, acionam a squad. Comentários de outras pessoas não chegam aos agentes.
 - Uma etiqueta de aprovação posta pelo app do Claude, mesmo em nome de Ari, é recusada.
 - Os agentes só leem o repositório. O refinador não roda comandos.
+- O desenvolvedor não instala dependências novas. Se uma issue precisar de alguma, ela para e explica; peça a inclusão no projeto.
 - As senhas da Cloudflare e da Shopee só existem nas etapas de publicação, que não têm IA nem rodam o código do site.
 - Mudanças em `.github/`, `.claude/`, `CLAUDE.md`, `.npmrc` ou `wrangler.jsonc` feitas pelo agente são barradas.
 
 Dois riscos permanecem:
 
-- O desenvolvedor instala pacotes e roda comandos na mesma máquina temporária que usa a credencial do Claude. Ela é retirada do ambiente dos comandos, o que reduz o risco sem eliminá-lo.
+- O desenvolvedor roda comandos na mesma máquina temporária que usa a credencial do Claude. Os comandos rodam isolados e sem ela no ambiente, o que reduz o risco sem eliminá-lo.
 - O site publicado, inclusive em homologação, usa a senha da Shopee, e o endereço de homologação é público. Um erro no código poderia expô-la. Ao testar mudanças na conexão com a Shopee, confira também o pull request.
