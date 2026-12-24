@@ -1,4 +1,5 @@
 import { ProductCard } from "@/components/product-card";
+import { formatProductCount } from "@/lib/product-count";
 import { getProductSource } from "@/lib/products";
 import styles from "./page.module.css";
 
@@ -24,13 +25,16 @@ export default async function HomePage() {
         {products.length === 0 ? (
           <p>Nenhum produto disponível no momento.</p>
         ) : (
-          <ul className={styles.grid} aria-label="Produtos">
-            {products.map((product) => (
-              <li key={product.id}>
-                <ProductCard product={product} />
-              </li>
-            ))}
-          </ul>
+          <>
+            <p className={styles.count}>{formatProductCount(products.length)}</p>
+            <ul className={styles.grid} aria-label="Produtos">
+              {products.map((product) => (
+                <li key={product.id}>
+                  <ProductCard product={product} />
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </main>
       <footer className={styles.footer}>
