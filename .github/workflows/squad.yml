@@ -151,7 +151,7 @@ jobs:
             --max-turns 150
             --permission-mode default
             --tools "Read,Glob,Grep,Edit,Write,Bash"
-            --allowedTools "Edit(./**),Bash(npm run *),Bash(npm test *),Bash(npm install *),Bash(npm view *),Bash(npx vitest *),Bash(npx playwright test *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(ls *),Bash(mkdir *),Bash(rm *),Bash(git rm *),Bash(git mv *)"
+            --allowedTools "Edit(./**),Bash(npm run *),Bash(npm test *),Bash(npx vitest *),Bash(npx playwright test *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(ls *),Bash(mkdir *),Bash(rm *),Bash(git rm *),Bash(git mv *)"
             --json-schema '{"type":"object","properties":{"pronto":{"type":"boolean"},"resumo":{"type":"string"},"como_testar":{"type":"string"},"suposicoes":{"type":"string"}},"required":["pronto","resumo","como_testar","suposicoes"],"additionalProperties":false}'
       - id: pacote
         env:

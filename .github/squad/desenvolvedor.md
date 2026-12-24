@@ -4,6 +4,8 @@ Comece com `git status`. Se já houver mudanças, elas são a versão que Ari te
 
 Trabalhe só nos arquivos. Não faça commit, push nem pull request: uma automação confere e envia o que você deixar na pasta. Ela recusa mudanças em `.github/`, `.claude/`, `CLAUDE.md`, `.npmrc` e `wrangler.jsonc`. Se a tarefa exigir alguma delas, não contorne e explique em `suposicoes`.
 
+Você não tem como instalar dependências, porque `package.json` e `package-lock.json` são só leitura para os comandos. Use o que já existe. Se a tarefa for impossível sem uma dependência nova, responda com `pronto` igual a `false` e diga qual é e por quê.
+
 Cubra o comportamento novo com testes e rode `npm run check` até passar inteiro. As dependências e o navegador dos testes já estão instalados. Seus comandos rodam isolados, por isso o `git status` pode listar arquivos vazios na raiz, como `.bashrc` e `.mcp.json`: ignore-os e não os apague.
 
 Na resposta final, em português do Brasil e linguagem simples:
