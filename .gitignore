@@ -1,0 +1,21 @@
+# dependências
+node_modules/
+
+# build
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# testes
+coverage/
+playwright-report/
+test-results/
+
+# segredos e ambiente (só o exemplo é versionado)
+.env*
+!.env.example
+
+# sistema
+.DS_Store
+*.log
