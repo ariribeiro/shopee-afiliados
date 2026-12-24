@@ -1,0 +1,442 @@
+# Squad de agentes. O fluxo, as etiquetas e a configuração estão em docs/squad.md.
+#
+# Os agentes de IA (jobs refinar e desenvolver) só leem o repositório. Quem escreve no GitHub
+# e publica são os outros jobs, sem IA, que nunca rodam código do agente junto com uma senha.
+name: Squad
+
+on:
+  issues:
+    types: [opened, labeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+env:
+  ISSUE: ${{ github.event.issue.number }}
+
+jobs:
+  triagem:
+    # 828158 é a conta de Ari. Ações de outras pessoas, e em issues de outras pessoas, param aqui.
+    if: >-
+      github.event.sender.id == 828158 &&
+      github.event.issue.user.id == 828158 &&
+      !github.event.issue.pull_request &&
+      (github.event.action == 'opened' ||
+       github.event.label.name == 'em desenvolvimento' ||
+       github.event.label.name == 'aprovada para produção' ||
+       startsWith(github.event.comment.body, '/ajustar'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      etapa: ${{ steps.passo.outputs.etapa }}
+      ajuste: ${{ steps.passo.outputs.ajuste }}
+      titulo: ${{ steps.passo.outputs.titulo }}
+      prompt: ${{ steps.passo.outputs.prompt }}
+      motivo: ${{ steps.passo.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: passo
+        run: node .github/squad/cli.mjs triagem
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TEM_CREDENCIAL_DO_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+
+  # ---------- 1. Refinar ----------
+
+  refinar:
+    needs: triagem
+    if: needs.triagem.outputs.etapa == 'refinar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      resultado: ${{ steps.agente.outputs.structured_output }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: agente
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ needs.triagem.outputs.prompt }}
+          claude_args: |
+            --model claude-sonnet-5-6
+            --max-turns 40
+            --permission-mode default
+            --tools "Read,Glob,Grep"
+            --json-schema '{"type":"object","properties":{"proposta":{"type":"string","minLength":1}},"required":["proposta"],"additionalProperties":false}'
+
+  publicar-proposta:
+    needs: refinar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      motivo: ${{ steps.passo.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: passo
+        run: node .github/squad/cli.mjs publicar-proposta
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESULTADO: ${{ needs.refinar.outputs.resultado }}
+
+  # ---------- 2. Desenvolver e publicar em homologação ----------
+
+  desenvolver:
+    needs: triagem
+    if: needs.triagem.outputs.etapa == 'desenvolver'
+    # Um desenvolvimento por vez; os outros esperam na fila.
+    concurrency:
+      group: squad-desenvolver
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      base: ${{ steps.base.outputs.sha }}
+      resultado: ${{ steps.agente.outputs.structured_output }}
+      motivo: ${{ steps.pacote.outputs.motivo || steps.retomar.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: retomar
+        if: needs.triagem.outputs.ajuste == 'true'
+        run: node .github/squad/cli.mjs retomar
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - id: agente
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          # Tira a credencial do Claude do ambiente dos comandos que o agente roda.
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ needs.triagem.outputs.prompt }}
+          claude_args: |
+            --model claude-sonnet-5-6
+            --max-turns 150
+            --permission-mode acceptEdits
+            --tools "Read,Glob,Grep,Edit,Write,Bash"
+            --allowedTools "Bash(npm run *),Bash(npm test *),Bash(npm install *),Bash(npm view *),Bash(npx vitest *),Bash(npx playwright test *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(ls *),Bash(mkdir *),Bash(rm *),Bash(git rm *),Bash(git mv *)"
+            --json-schema '{"type":"object","properties":{"pronto":{"type":"boolean"},"resumo":{"type":"string"},"como_testar":{"type":"string"},"suposicoes":{"type":"string"}},"required":["pronto","resumo","como_testar","suposicoes"],"additionalProperties":false}'
+      - id: pacote
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+          RESULTADO: ${{ steps.agente.outputs.structured_output }}
+        run: |
+          if [[ "$(jq -r .pronto <<< "$RESULTADO")" != true ]]; then
+            echo "motivo=O agente não conseguiu terminar: $(jq -r '.resumo | gsub("\\s+"; " ")' <<< "$RESULTADO")" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          git add --all
+          git diff --cached --binary --no-renames "$BASE" > "$RUNNER_TEMP/mudanca.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mudanca
+          path: ${{ runner.temp }}/mudanca.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  verificar:
+    needs: desenvolver
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      motivo: ${{ steps.conferir.outputs.motivo || steps.testes.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.desenvolver.outputs.base }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mudanca
+          path: ${{ runner.temp }}
+      # Copia o conferidor antes de aplicar a mudança, para ela não poder alterá-lo.
+      - run: |
+          cp -r .github/squad "$RUNNER_TEMP/squad"
+          git apply --index "$RUNNER_TEMP/mudanca.patch"
+      - id: conferir
+        run: node "$RUNNER_TEMP/squad/cli.mjs" conferir
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - id: testes
+        run: |
+          echo "motivo=Os testes falharam no ambiente limpo." >> "$GITHUB_OUTPUT"
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run check
+          npm run build:worker
+          echo "motivo=" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: .open-next
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  entregar:
+    needs: [triagem, desenvolver, verificar]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.passo.outputs.pr }}
+      sha: ${{ steps.passo.outputs.sha }}
+      motivo: ${{ steps.conferir.outputs.motivo || steps.passo.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.desenvolver.outputs.base }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mudanca
+          path: ${{ runner.temp }}
+      # Copia o conferidor antes de aplicar a mudança, para ela não poder alterá-lo.
+      - run: |
+          cp -r .github/squad "$RUNNER_TEMP/squad"
+          git apply --index "$RUNNER_TEMP/mudanca.patch"
+      - id: conferir
+        run: node "$RUNNER_TEMP/squad/cli.mjs" conferir
+      - name: Enviar a branch da issue
+        env:
+          TITULO: ${{ needs.triagem.outputs.titulo }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --message "$TITULO" --message "Issue #$ISSUE"
+          # A branch é só da squad: sempre um commit sobre a main que foi testada.
+          git push --force origin "HEAD:refs/heads/squad/issue-$ISSUE"
+      - id: passo
+        run: node .github/squad/cli.mjs entregar
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TITULO: ${{ needs.triagem.outputs.titulo }}
+          RESULTADO: ${{ needs.desenvolver.outputs.resultado }}
+
+  homologar:
+    needs: entregar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      url: ${{ steps.publicar.outputs.url }}
+      motivo: ${{ steps.publicar.outputs.motivo }}
+    steps:
+      # A main, e não o código do agente: daqui saem a ferramenta e a configuração da publicação.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --prefix .github/squad/publicar
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: .open-next
+      - id: publicar
+        run: .github/squad/publicar/publicar.sh "shopee-afiliados-issue-$ISSUE"
+        env:
+          SHOPEE_APP_ID: ${{ secrets.SHOPEE_APP_ID }}
+          SHOPEE_APP_SECRET: ${{ secrets.SHOPEE_APP_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  registrar-homologacao:
+    needs: [desenvolver, entregar, homologar]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      motivo: ${{ steps.passo.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: passo
+        run: node .github/squad/cli.mjs registrar-homologacao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESULTADO: ${{ needs.desenvolver.outputs.resultado }}
+          URL_PUBLICADA: ${{ needs.homologar.outputs.url }}
+          PR: ${{ needs.entregar.outputs.pr }}
+          SHA: ${{ needs.entregar.outputs.sha }}
+          BASE: ${{ needs.desenvolver.outputs.base }}
+
+  # ---------- 3. Publicar em produção ----------
+
+  conferir-producao:
+    needs: triagem
+    if: needs.triagem.outputs.etapa == 'producao'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.passo.outputs.sha }}
+      motivo: ${{ steps.passo.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: passo
+        run: node .github/squad/cli.mjs conferir-producao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  montar-producao:
+    needs: conferir-producao
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.conferir-producao.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npm run build:worker
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: .open-next
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  publicar-producao:
+    needs: [conferir-producao, montar-producao]
+    concurrency:
+      group: squad-producao
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
+    outputs:
+      url: ${{ steps.publicar.outputs.url }}
+      motivo: ${{ steps.juntar.outputs.motivo || steps.publicar.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --prefix .github/squad/publicar
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: .open-next
+      - id: juntar
+        run: node .github/squad/cli.mjs juntar
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.conferir-producao.outputs.sha }}
+      - id: publicar
+        run: .github/squad/publicar/publicar.sh shopee-afiliados
+        env:
+          SHOPEE_APP_ID: ${{ secrets.SHOPEE_APP_ID }}
+          SHOPEE_APP_SECRET: ${{ secrets.SHOPEE_APP_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Apagar a homologação desta issue
+        # O site já está no ar: uma sobra de homologação não invalida a publicação.
+        continue-on-error: true
+        run: .github/squad/publicar/node_modules/.bin/wrangler delete --config wrangler.jsonc --name "shopee-afiliados-issue-$ISSUE" --force
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  concluir:
+    needs: publicar-producao
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      motivo: ${{ steps.passo.outputs.motivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: passo
+        run: node .github/squad/cli.mjs concluir
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          URL_PUBLICADA: ${{ needs.publicar-producao.outputs.url }}
+
+  # ---------- Falha em qualquer etapa ----------
+
+  falha:
+    needs:
+      - triagem
+      - refinar
+      - publicar-proposta
+      - desenvolver
+      - verificar
+      - entregar
+      - homologar
+      - registrar-homologacao
+      - conferir-producao
+      - montar-producao
+      - publicar-producao
+      - concluir
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node .github/squad/cli.mjs falha
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MOTIVOS: ${{ toJSON(needs.*.outputs.motivo) }}
