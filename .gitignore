@@ -3,6 +3,8 @@ node_modules/
 
 # build
 .next/
+.open-next/
+.wrangler/
 out/
 *.tsbuildinfo
 next-env.d.ts
@@ -15,6 +17,7 @@ test-results/
 # segredos e ambiente (só o exemplo é versionado)
 .env*
 !.env.example
+.dev.vars*
 
 # sistema
 .DS_Store

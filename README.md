@@ -36,3 +36,13 @@ A variável `PRODUCT_SOURCE` escolhe a fonte. Hoje só existe `mock`. Para usar 
 3. Defina `PRODUCT_SOURCE` e as credenciais no ambiente da hospedagem, nunca no código.
 
 A página não precisa mudar.
+
+## Publicar
+
+O site roda na Cloudflare, e quem publica é a squad de agentes, a partir das issues. O fluxo e a configuração estão em [docs/squad.md](docs/squad.md).
+
+Para ver no computador a versão montada para a Cloudflare:
+
+```bash
+npm run build:worker && npm run preview:worker
+```

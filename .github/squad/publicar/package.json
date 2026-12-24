@@ -1,0 +1,8 @@
+{
+  "name": "squad-publicar",
+  "private": true,
+  "description": "Ferramenta de publicação usada só nas etapas que têm a senha da hospedagem, separada das dependências do site.",
+  "dependencies": {
+    "wrangler": "4.177.0"
+  }
+}
