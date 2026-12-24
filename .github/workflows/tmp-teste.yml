@@ -1,0 +1,42 @@
+name: Teste temporário do isolamento
+on:
+  push:
+    branches: [claude/project-thread-0jvsqj]
+permissions:
+  contents: read
+jobs:
+  isolamento:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Preparar o isolamento dos comandos do agente
+        # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB só funciona com estes programas e com namespaces de usuário.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --ro-bind / / --unshare-user --unshare-pid true
+      - name: Rodar o Claude Code com uma API falsa
+        env:
+          RES: ${{ runner.temp }}/res.json
+          ANTHROPIC_BASE_URL: http://127.0.0.1:9300
+          ANTHROPIC_API_KEY: sk-ant-falsa
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.345
+          cp .github/tmp-teste/s.mjs "$RUNNER_TEMP/s.mjs"
+          node "$RUNNER_TEMP/s.mjs" 9300 "$PWD" & sleep 1
+          claude -p vai --model claude-sonnet-5-6 --max-turns 20 --permission-mode default --tools "Read,Glob,Grep,Edit,Write,Bash" --allowedTools "Edit(./**),Bash(npm run *),Bash(npm test *),Bash(npm install *),Bash(npm view *),Bash(npx vitest *),Bash(npx playwright test *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(ls *),Bash(mkdir *),Bash(rm *),Bash(git rm *),Bash(git mv *)" < /dev/null
+          node -e 'JSON.parse(require("fs").readFileSync(process.env.RES)).slice(1).forEach((r,i)=>console.log("--- passo",i+1,"\n"+(r.length>2500?r.slice(0,500)+"\n[...]\n"+r.slice(-1900):r)))'
+          git add --all
+          echo "=== entraria no pacote"; git diff --cached --stat
