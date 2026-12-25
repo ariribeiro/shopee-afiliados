@@ -19,6 +19,16 @@ test("lista os produtos com preço e link de afiliado", async ({ page }) => {
   await expect(link).toHaveAttribute("rel", /sponsored/);
 });
 
+test("mostra a quantidade de produtos logo acima da lista", async ({ page }) => {
+  const count = page.getByRole("main").getByText("6 produtos", { exact: true });
+  await expect(count).toBeVisible();
+
+  const countBox = (await count.boundingBox())!;
+  const listBox = (await page.getByRole("list", { name: "Produtos" }).boundingBox())!;
+  expect(countBox.y + countBox.height).toBeLessThanOrEqual(listBox.y);
+  expect(countBox.x).toBe(listBox.x);
+});
+
 test("avisa que os produtos são fictícios e que há links de afiliado", async ({ page }) => {
   await expect(page.getByRole("note")).toContainText("fictícios");
   await expect(page.getByRole("contentinfo")).toContainText("links de afiliado");
